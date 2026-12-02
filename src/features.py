@@ -15,6 +15,7 @@ from config.feature_selection import (
     FEATURE_VARS,
     LABEL_VAR,
     MISSING_CODES,
+    PRESENCE_VARS,
 )
 from config.paths import PROCESSED_DIR
 
@@ -24,6 +25,12 @@ def build_dataset() -> tuple[pd.DataFrame, pd.Series]:
 
     for var, codes in MISSING_CODES.items():
         df.loc[df[var].isin(codes), var] = pd.NA
+
+    # Checkboxy wielokrotnego wyboru: jedyna możliwa wartość nie-NaN oznacza
+    # "zaznaczone" -- zamiana na 0/1, żeby HistGradientBoostingClassifier miał
+    # co binować (patrz komentarz przy PRESENCE_VARS).
+    for var in PRESENCE_VARS:
+        df[var] = df[var].notna().astype(int)
 
     labelled = df[df[LABEL_VAR].notna()].copy()
     y = (labelled[LABEL_VAR] >= DIABETES_THRESHOLD).astype(int)

@@ -85,30 +85,46 @@ def ancestor_chains(
 ) -> dict[str, list[str]]:
     """Dla każdego liścia: zdeterminowany łańcuch od liścia (chain[0]) do
     korzenia (chain[-1], węzła bez dalszego rodzica). Gdy węzeł ma kilku
-    rodziców (polihierarchia EFO/NCIT), wybierany jest ten, którego gałąź
-    dociera do NAJBLIŻSZEJ kotwicy CHV -- NIE "pierwszy znaleziony w
-    pliku" jak poprzednio. To miało znaczenie w praktyce: dla zawału serca
-    (Myocardial Infarction) "pierwszy znaleziony" prowadził przez
-    "Muscle Disorder"/"Musculoskeletal Disorder" (mięsień sercowy
+    rodziców (polihierarchia EFO/NCIT), wybór gałęzi (patrz niżej) NIE jest
+    "pierwszy znaleziony w pliku". To miało znaczenie w praktyce: dla
+    zawału serca (Myocardial Infarction) "pierwszy znaleziony" prowadził
+    przez "Muscle Disorder"/"Musculoskeletal Disorder" (mięsień sercowy
     potraktowany jak zwykła tkanka mięśniowa), mimo że w tych samych danych
     istniała właściwa gałąź "Heart Disorder"/"Cardiovascular Disorder".
 
-    Dla każdego węzła liczymy nearest_anchor = (liczba kroków do najbliższej
-    kotwicy CHV, -familiarity w tej kotwicy): 0 kroków, jeśli własna
-    etykieta trafia w CHV, inaczej 1 + minimum (po liczbie kroków) spośród
-    rodziców. Przy wspinaczce, na każdej rozgałęzieniu wybieramy rodzica o
-    NAJMNIEJSZEJ liczbie kroków do kotwicy (remisy: wyższa familiarity,
-    potem alfabetycznie po CURIE). Dlaczego najbliższa, nie najwyższa
+    GŁÓWNE kryterium wyboru gałęzi (od 2026-12-02): `sibling_density` --
+    liczba INNYCH cech z tego samego `leaf_curies` (czyli z naszego
+    konkretnego zestawu danych), których przodkowie przechodzą przez tego
+    kandydata na rodzica. Intuicja: jeśli gałąź "Heart Disorder" ma pod sobą
+    3 inne nasze cechy sercowe, a "Muscle Disorder" ma 0, to "Heart
+    Disorder" jest tą właściwą osią dla TEGO zbioru danych -- nie trzeba do
+    tego żadnego zewnętrznego słownika językowego. Sprawdzone empirycznie:
+    dla Myocardial Disorder, "Non-Neoplastic Heart Disorder" ma 3 inne nasze
+    cechy pod sobą, "Non-Neoplastic Muscle Disorder" ma 0 -- wygrywa
+    poprawna gałąź. W przeciwieństwie do najbliższej kotwicy CHV (patrz
+    niżej), to kryterium nie zależy od żadnego zewnętrznego, językowo- i
+    domenowo-specyficznego zasobu (CHV istnieje tylko dla medycyny po
+    angielsku) -- działa dla każdej ontologii i każdego zestawu cech, który
+    akurat mamy.
+
+    Jeśli `sibling_density` jest remisem (żadna gałąź nie ma pod sobą innych
+    naszych cech -- częsty przypadek dla cech bez "rodzeństwa" w zbiorze),
+    rozstrzyga DOTYCHCZASOWE kryterium: nearest_anchor = (liczba kroków do
+    najbliższej kotwicy CHV, -familiarity w tej kotwicy): 0 kroków, jeśli
+    własna etykieta trafia w CHV, inaczej 1 + minimum (po liczbie kroków)
+    spośród rodziców. Dlaczego najbliższa kotwica, nie najwyższa
     gdziekolwiek: prawie każda gałąź i tak ostatecznie trafia w ten sam,
     bardzo ogólny węzeł blisko korzenia (np. "Disease, Disorder or
-    Finding", familiarity≈1.0 -- to po prostu słowo "choroba"), więc
-    branie maksimum "gdziekolwiek" nie rozróżniało gałęzi wcale."""
+    Finding", familiarity≈1.0 -- to po prostu słowo "choroba"), więc branie
+    maksimum "gdziekolwiek" nie rozróżniało gałęzi wcale. Jeśli i to jest
+    remisem -- alfabetycznie po CURIE, jak dotychczas."""
     if chv_scores is None:
         chv_scores = load_chv_scores()
     full_parent_map = load_parent_map()
 
     per_leaf_levels: dict[str, list[list[str]]] = {}
     all_nodes: set[str] = set()
+    leaves_reaching: dict[str, set[str]] = {}
     for leaf in leaf_curies:
         dist_from_leaf = {leaf: 0}
         levels = [[leaf]]
@@ -125,6 +141,16 @@ def ancestor_chains(
             frontier = next_frontier
         per_leaf_levels[leaf] = levels
         all_nodes.update(dist_from_leaf)
+        for node in dist_from_leaf:
+            leaves_reaching.setdefault(node, set()).add(leaf)
+
+    # sibling_density[node] = ile INNYCH cech z naszego zbioru ma `node` gdzieś
+    # nad sobą -- główne kryterium wyboru gałęzi, patrz docstring. Liść, z
+    # którego aktualnie się wspinamy, zawsze sam siebie dolicza do każdego ze
+    # swoich kandydatów na rodzica (trywialnie), ale to stała przesunięcia
+    # jednakowa dla wszystkich kandydatów na danym rozgałęzieniu, więc nie
+    # zmienia PORZĄDKU między nimi -- nie trzeba jej odejmować.
+    sibling_density: dict[str, int] = {node: len(leaves) for node, leaves in leaves_reaching.items()}
 
     label_of = load_labels(all_nodes)
 
@@ -161,7 +187,10 @@ def ancestor_chains(
             parents = full_parent_map.get(current, ())
             if not parents:
                 break
-            next_node = min(sorted(parents), key=lambda p: nearest_anchor.get(p, no_anchor))
+            next_node = min(
+                sorted(parents),
+                key=lambda p: (-sibling_density.get(p, 0),) + nearest_anchor.get(p, no_anchor),
+            )
             # Węzeł z GENERIC_NODES (np. Group, Activity, owl:Thing) albo
             # bez żadnej etykiety w ogóle (BFO:*/IAO:0000030 -- pokazalibyśmy
             # użytkownikowi gołe CURIE) nic nie wnosi -- a skoro wspinamy
@@ -202,8 +231,19 @@ def specificity_along_chain_with_chv(
     trafieniem, wartość jest interpolowana liniowo między nimi (dla
     jednego węzła pośrodku to po prostu średnia arytmetyczna sąsiadów) --
     lepiej oddaje lokalne sąsiedztwo niż niezwiązana wartość strukturalna.
-    Tam, gdzie nie ma kotwicy CHV po jednej ze stron (np. ogon łańcucha
-    w stronę owl:Thing), zostaje dotychczasowy fallback strukturalny.
+    Gdy kotwica CHV istnieje tylko z JEDNEJ strony (np. ogon łańcucha w
+    stronę owl:Thing, albo liść bez własnego trafienia, gdy korzeń je ma),
+    czysto strukturalne zgadywanie ignorowało tę jedyną znaną wartość w
+    ogóle -- co dawało realny, zaobserwowany skok (BMXWAIST: liść i środek
+    zgadywane strukturalnie na 1.000/0.500, korzeń realnie 0.732, więc
+    sekwencja skakała w górę na samym końcu). Zamiast tego taki węzeł
+    dostaje ŚREDNIĄ z zgadywania strukturalnego i tej jednej znanej
+    kotwicy -- nie ignorujemy jedynego realnego sygnału, jaki mamy, nawet
+    jeśli jest tylko z jednej strony. To nie wymusza pełnej monotoniczności
+    (patrz niżej), tylko łagodzi różnicę między zgadywaniem a rzeczywistą
+    wartością. Gdy nie ma kotwicy po ŻADNEJ stronie, zostaje czysty
+    fallback strukturalny -- tam naprawdę nie mamy żadnego realnego
+    sygnału do uśrednienia.
     Wynikowa sekwencja nie musi być monotoniczna -- to świadome: realna
     znajomość słowa nie rośnie liniowo z głębokością w ontologii (patrz
     plan, sekcja 5)."""
@@ -224,6 +264,10 @@ def specificity_along_chain_with_chv(
         if before is not None and after is not None:
             frac = (i - before) / (after - before)
             scores[i] = chv_values[before] + frac * (chv_values[after] - chv_values[before])
+        elif before is not None:
+            scores[i] = (structural[i] + chv_values[before]) / 2
+        elif after is not None:
+            scores[i] = (structural[i] + chv_values[after]) / 2
         else:
             scores[i] = structural[i]
     return scores

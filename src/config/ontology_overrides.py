@@ -2,6 +2,22 @@
 
 # Węzły zbyt ogólne/organizacyjne, przez które wspinaczka nie powinna
 # przechodzić (patrz src/fix_mappings.py i historia commitów po uzasadnienia).
+#
+# Dodane 2026-12-02, po porównaniu wyjaśnień ze starych 36 cech vs nowych 132 cech:
+# nowe cechy laboratoryjne (profil biochemiczny) wspinają się przez dwie dodatkowe
+# kategorie węzłów zbyt ogólnych, żeby były użyteczne w wyjaśnieniu:
+#   1. Wewnętrzne kategorie kuratorskie ontologii -- nazwa węzła opisuje strukturę
+#      organizacyjną samej ontologii, nie realny koncept medyczny (np. "Protein,
+#      Organized by Function", "Other Anatomic Concept" -- "Other X" to typowy
+#      kosz na rzeczy nie dopasowane do żadnej innej kategorii).
+#   2. Pojęcia abstrakcyjne bez treści zdrowotnej -- np. "Gene Product",
+#      "Physical Property", "Inorganic Chemical" -- strukturalnie prawdziwe
+#      (chlorki/sód SĄ związkami nieorganicznymi), ale nic nie mówią czytelnikowi
+#      o ryzyku cukrzycy. To samo rozumowanie co przy "Quantitative Concept":
+#      czytelność etykiety może przeważyć nad strukturalną poprawnością.
+# Świadomie NIE dodano "Disease, Disorder or Finding" mimo podobnego wzorca nazwy
+# ("X, Y or Z") -- to już sprawdzony, użyteczny punkt zatrzymania (np. MCQ160E),
+# a nie wewnętrzny kosz kuratorski.
 GENERIC_NODES: set[str] = {
     "NCIT:C43359",  # Group
     "NCIT:C43431",  # Activity
@@ -11,6 +27,25 @@ GENERIC_NODES: set[str] = {
     "NCIT:C20189",  # Property or Attribute
     "NCIT:C20181",  # Conceptual Entity
     "NCIT:C70766",  # Quantitative Concept
+    "NCIT:C26548",  # Gene Product
+    "NCIT:C20027",  # Protein, Organized by Function
+    "NCIT:C20030",  # Protein, Organized by Location
+    "NCIT:C20130",  # Protein Family
+    "NCIT:C158424", # Physical Property
+    "NCIT:C579",    # Inorganic Chemical
+    "NCIT:C1913",   # Drug or Chemical by Structure
+    "NCIT:C1908",   # Drug, Food, Chemical or Biomedical Material
+    "NCIT:C33904",  # Other Anatomic Concept
+    "NCIT:C36295",  # Other Finding
+    "NCIT:C16203",  # Clinical or Research Activity
+    "NCIT:C25218",  # Intervention or Procedure
+    # Dodane 2026-12-02, drugi przegląd: ten sam wzorzec co Group/Activity --
+    # pospolite słowo ze szkoły, CHV ocenia je jako BARDZIEJ rozpoznawalne niż
+    # sama etykieta liścia (Element: familiarity 0.704 > Sodium 0.658 > Potassium
+    # 0.586; Mineral: 0.781), więc algorytm "chce" się tam wspinać mimo zerowej
+    # treści zdrowotnej w kontekście wyjaśnienia ryzyka cukrzycy.
+    "NCIT:C1940",   # Element
+    "NCIT:C656",    # Mineral
 }
 
 # zmienna -> (CURIE, etykieta), gdy automatyczne mapowanie (text2term) było

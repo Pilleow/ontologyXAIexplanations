@@ -4,6 +4,7 @@ w jedną ramkę danych per respondent, indeksowaną po SEQN."""
 import pandas as pd
 import pyreadstat
 
+from colors import GREEN, color
 from config.nhanes_tables import TABLES
 from config.paths import PROCESSED_DIR, RAW_DIR
 
@@ -28,8 +29,11 @@ def main() -> None:
     PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
     out_path = PROCESSED_DIR / "nhanes_2017_2018.parquet"
     merged.to_parquet(out_path)
-    print(f"Merged {len(TABLES)} tables -> {merged.shape[0]} respondents, {merged.shape[1]} variables")
-    print(f"Saved to {out_path}")
+    print(color(
+        f"Merged {len(TABLES)} tables -> {merged.shape[0]} respondents, {merged.shape[1]} variables",
+        GREEN,
+    ))
+    print(color(f"Saved to {out_path}", GREEN))
 
 
 if __name__ == "__main__":
