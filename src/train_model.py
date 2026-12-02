@@ -11,6 +11,7 @@ from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.metrics import roc_auc_score, classification_report
 from sklearn.model_selection import train_test_split
 
+from colors import BOLD, CYAN, GREEN, color
 from config.model import HIST_GRADIENT_BOOSTING_PARAMS, RANDOM_STATE, TEST_SIZE
 from config.paths import MODEL_PATH, PROCESSED_DIR
 from features import build_dataset
@@ -29,13 +30,13 @@ def main() -> None:
     pred = (proba >= 0.5).astype(int)
 
     print(f"Train: {len(X_train)}, Test: {len(X_test)}")
-    print(f"Test ROC-AUC: {roc_auc_score(y_test, proba):.3f}")
+    print(color(f"Test ROC-AUC: {roc_auc_score(y_test, proba):.3f}", BOLD + CYAN))
     print(classification_report(y_test, pred, digits=3))
 
     joblib.dump(model, MODEL_PATH)
     X_test.to_parquet(PROCESSED_DIR / "X_test.parquet")
     y_test.to_frame("label").to_parquet(PROCESSED_DIR / "y_test.parquet")
-    print(f"Saved model -> {MODEL_PATH}")
+    print(color(f"Saved model -> {MODEL_PATH}", GREEN))
 
 
 if __name__ == "__main__":

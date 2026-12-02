@@ -18,6 +18,7 @@ import joblib
 import pandas as pd
 import shap
 
+from colors import BOLD, CYAN, GRAY, color, shap_color
 from config.explain_defaults import DEFAULT_N_EXAMPLES, DEFAULT_TARGET_SPECIFICITY
 from config.paths import PROCESSED_DIR
 from features import FEATURE_TABLES, FEATURE_VARS
@@ -33,17 +34,19 @@ def print_explanation(
     seqn, note: str, X_test: pd.DataFrame, proba, shap_df: pd.DataFrame, groups: dict[str, str]
 ) -> None:
     p = proba[X_test.index.get_loc(seqn)]
-    print(f"\n=== Respondent SEQN={seqn}  P(diabetes)={p:.2f}{note} ===")
+    print(color(f"\n=== Respondent SEQN={seqn}  P(diabetes)={p:.2f}{note} ===", BOLD + CYAN))
 
-    print("-- Feature-level SHAP (top 6) --")
+    print(color("-- Feature-level SHAP (top 6) --", GRAY))
     feat_shap = shap_df.loc[seqn].sort_values(key=abs, ascending=False)
     for var, val in feat_shap.head(6).items():
-        print(f"  {var:10s} {val:+.3f}  (value={X_test.loc[seqn, var]})")
+        val_str = color(f"{val:+.3f}", shap_color(val))
+        print(f"  {var:10s} {val_str}  (value={X_test.loc[seqn, var]})")
 
-    print("-- Ontology-grouped SHAP (top 6) --")
+    print(color("-- Ontology-grouped SHAP (top 6) --", GRAY))
     group_shap = grouped_shap(shap_df.loc[seqn], groups)
     for group, val in group_shap.head(6).items():
-        print(f"  {group:35s} {val:+.3f}")
+        val_str = color(f"{val:+.3f}", shap_color(val))
+        print(f"  {group:35s} {val_str}")
 
 
 def main(
@@ -60,7 +63,7 @@ def main(
     groups = build_feature_groups(
         FEATURE_VARS, FEATURE_TABLES, target_specificity=target_specificity
     )
-    print("Feature -> ontology group used for aggregation:")
+    print(color("Feature -> ontology group used for aggregation:", BOLD))
     for var, group in groups.items():
         print(f"  {var:10s} -> {group}")
 
