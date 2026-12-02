@@ -11,3 +11,4 @@ SPARQLWrapper
 matplotlib
 plotly
 jupyter
+sentence-transformers

@@ -8,10 +8,10 @@ term_specificity.py: 1.0 = liść/bez grupowania, 0.0 = korzeń): każda
 zmapowana cecha jest podciągana po swojej ścieżce do korzenia, aż jej
 specificity_score spadnie do/poniżej tego progu, a jej wkład SHAP jest
 sumowany w tak wybranej grupie. Adaptacyjny, zróżnicowany próg per cecha --
-np. gdy specificity_score zostanie wzbogacony o CHV/UMLS lub wyszukiwania,
-nie tylko głębokość -- i pomiar wynikającej z tego utraty wierności/
-informacji to wciąż otwarty problem metodologiczny, który projekt musi
-rozwiązać.
+np. gdy specificity_score zostanie wzbogacony o dodatkowe sygnały
+rozpoznawalności, nie tylko CHV i głębokość -- i pomiar wynikającej z tego
+utraty wierności/informacji to wciąż otwarty problem metodologiczny, który
+projekt musi rozwiązać.
 """
 
 import joblib
@@ -28,6 +28,25 @@ from ontology_mapping import build_feature_groups
 def grouped_shap(shap_row: pd.Series, groups: dict[str, str]) -> pd.Series:
     labelled = shap_row.rename(index=lambda v: groups.get(v, v))
     return labelled.groupby(level=0).sum().sort_values(key=abs, ascending=False)
+
+
+def print_group_table(groups: dict[str, str]) -> None:
+    """Odwrócona tabela: grupa ontologiczna -> cechy, które się w niej
+    łączą -- żeby było widać agregację (wiele cech -> jedna etykieta), nie
+    tylko płaskie zmienna -> grupa. Grupy z >1 cechą (realna agregacja)
+    pierwsze, potem pojedyncze (bez agregacji na tym poziomie)."""
+    by_group: dict[str, list[str]] = {}
+    for var, group in groups.items():
+        by_group.setdefault(group, []).append(var)
+
+    merged = sorted((g, vs) for g, vs in by_group.items() if len(vs) > 1)
+    singles = sorted((g, vs) for g, vs in by_group.items() if len(vs) == 1)
+    merged.sort(key=lambda item: -len(item[1]))
+
+    print(color(f"Grupy ontologiczne łączące cechy ({len(merged)} grup, {len(singles)} bez agregacji):", BOLD))
+    for group, vars_ in merged:
+        group_str = color(f"{group} ({len(vars_)} cech)", CYAN)
+        print(f"  {group_str}: {', '.join(vars_)}")
 
 
 def print_explanation(
@@ -63,9 +82,7 @@ def main(
     groups = build_feature_groups(
         FEATURE_VARS, FEATURE_TABLES, target_specificity=target_specificity
     )
-    print(color("Feature -> ontology group used for aggregation:", BOLD))
-    for var, group in groups.items():
-        print(f"  {var:10s} -> {group}")
+    print_group_table(groups)
 
     proba = model.predict_proba(X_test)[:, 1]
     # wybierz kilku pacjentów wysokiego ryzyka (prawdziwie pozytywnych) jako przykłady ilustracyjne

@@ -46,6 +46,20 @@ GENERIC_NODES: set[str] = {
     # treści zdrowotnej w kontekście wyjaśnienia ryzyka cukrzycy.
     "NCIT:C1940",   # Element
     "NCIT:C656",    # Mineral
+    # Dodane 2026-12-03, piąty przegląd (przy target_specificity=0.1): kolejna
+    # fala kategorii metodologicznych/organizacyjnych -- żadna z nich nie ma
+    # trafienia w CHV (sprawdzone), więc to czyste zgadywanie strukturalne, nie
+    # realna kotwica. "Disorder by Site" to ten sam wzorzec "X by Y" co już
+    # zablokowane "Protein, Organized by Function" -- organizacja kuratorska,
+    # nie realny koncept. Świadomie NIE dodano "Disease, Disorder or Finding"
+    # (NCIT:C7057) mimo podobnego wyglądu nazwy -- to jedyny węzeł w tej
+    # okolicy z realnym trafieniem w CHV (familiarity=1.0, słowo "choroba"),
+    # używany w 29 łańcuchach, sprawdzony i zostawiony już dwa razy wcześniej.
+    "NCIT:C18020",  # Diagnostic Procedure
+    "NCIT:C3367",   # Finding
+    "NCIT:C25294",  # Laboratory Procedure
+    "NCIT:C2991",   # Disease or Disorder
+    "NCIT:C27551",  # Disorder by Site
 }
 
 # zmienna -> (CURIE, etykieta), gdy automatyczne mapowanie (text2term) było

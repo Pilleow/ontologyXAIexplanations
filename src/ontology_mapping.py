@@ -7,7 +7,17 @@ specificity_score (`target_specificity`, ta sama skala co w
 term_specificity.py: 1.0 = liść, 0.0 = korzeń), nie ustaloną liczbą hopów.
 specificity_score jest, gdzie to możliwe, oparty na dopasowaniu etykiety do
 Consumer Health Vocabulary (chv_familiarity.py); dla węzłów bez trafienia w
-CHV zostaje dotychczasowy, czysto strukturalny fallback z głębokości.
+CHV zostaje strukturalny fallback z głębokości (patrz
+specificity_along_chain_with_chv).
+
+WYBÓR GAŁĘZI w poli-hierarchii (ancestor_chains, gdy węzeł ma kilku
+rodziców) to osobna decyzja i NIE używa CHV -- od 2026-12-02 decyduje
+podobieństwo embeddingowe (term_embeddings.py), bo CHV jako słownik tylko
+dla medycyny po angielsku źle się generalizował na tę rolę (promował
+szerokie, popularne-słownie kategorie, nie trafne). CHV zostaje tylko przy
+liczeniu samej WARTOŚCI specificity_score, gdzie dotychczas działało
+dobrze -- te dwie role są rozdzielone, patrz docstring ancestor_chains i
+specificity_along_chain_with_chv.
 """
 
 from dataclasses import dataclass
@@ -17,6 +27,7 @@ import pandas as pd
 from chv_familiarity import chv_familiarity, is_generic_node, load_chv_scores
 from config.ontology_overrides import MANUAL_OVERRIDES
 from config.paths import ONTOLOGY_LABELS, VARIABLE_MAPPINGS
+from term_embeddings import embed_labels, label_similarity
 from term_specificity import load_parent_map
 
 
@@ -80,46 +91,44 @@ def load_labels(curies: set[str]) -> dict[str, str]:
     return label_of
 
 
-def ancestor_chains(
-    leaf_curies: set[str], chv_scores: dict[str, float] | None = None
-) -> dict[str, list[str]]:
+def ancestor_chains(leaf_curies: set[str]) -> dict[str, list[str]]:
     """Dla każdego liścia: zdeterminowany łańcuch od liścia (chain[0]) do
     korzenia (chain[-1], węzła bez dalszego rodzica). Gdy węzeł ma kilku
-    rodziców (polihierarchia EFO/NCIT), wybór gałęzi (patrz niżej) NIE jest
-    "pierwszy znaleziony w pliku". To miało znaczenie w praktyce: dla
-    zawału serca (Myocardial Infarction) "pierwszy znaleziony" prowadził
-    przez "Muscle Disorder"/"Musculoskeletal Disorder" (mięsień sercowy
-    potraktowany jak zwykła tkanka mięśniowa), mimo że w tych samych danych
-    istniała właściwa gałąź "Heart Disorder"/"Cardiovascular Disorder".
+    rodziców (polihierarchia EFO/NCIT), wybór gałęzi NIE jest "pierwszy
+    znaleziony w pliku". To miało znaczenie w praktyce: dla zawału serca
+    (Myocardial Infarction) "pierwszy znaleziony" prowadził przez "Muscle
+    Disorder"/"Musculoskeletal Disorder" (mięsień sercowy potraktowany jak
+    zwykła tkanka mięśniowa), mimo że w tych samych danych istniała
+    właściwa gałąź "Heart Disorder"/"Cardiovascular Disorder".
 
-    GŁÓWNE kryterium wyboru gałęzi (od 2026-12-02): `sibling_density` --
-    liczba INNYCH cech z tego samego `leaf_curies` (czyli z naszego
-    konkretnego zestawu danych), których przodkowie przechodzą przez tego
-    kandydata na rodzica. Intuicja: jeśli gałąź "Heart Disorder" ma pod sobą
-    3 inne nasze cechy sercowe, a "Muscle Disorder" ma 0, to "Heart
-    Disorder" jest tą właściwą osią dla TEGO zbioru danych -- nie trzeba do
-    tego żadnego zewnętrznego słownika językowego. Sprawdzone empirycznie:
-    dla Myocardial Disorder, "Non-Neoplastic Heart Disorder" ma 3 inne nasze
-    cechy pod sobą, "Non-Neoplastic Muscle Disorder" ma 0 -- wygrywa
-    poprawna gałąź. W przeciwieństwie do najbliższej kotwicy CHV (patrz
-    niżej), to kryterium nie zależy od żadnego zewnętrznego, językowo- i
-    domenowo-specyficznego zasobu (CHV istnieje tylko dla medycyny po
-    angielsku) -- działa dla każdej ontologii i każdego zestawu cech, który
-    akurat mamy.
+    GŁÓWNE kryterium wyboru gałęzi: podobieństwo embeddingowe
+    (`term_embeddings.py`) między etykietą LIŚCIA (nie aktualnego węzła --
+    cała ścieżka trzyma się tego, co faktycznie wyjaśniamy, żeby nie
+    "dryfowała" krok po kroku) a etykietą każdego kandydata na rodzica.
+    Wygrywa kandydat semantycznie najbliższy liściowi. Sprawdzone empirycznie
+    modelem all-MiniLM-L6-v2: dla "Myocardial Infarction", "Heart Disorder"
+    (sim=0.529) i "Non-Neoplastic Cardiovascular Disorder" (sim=0.443) biją
+    "Non-Neoplastic Muscle Disorder" (sim=0.154) -- i, co ważne, też biją
+    "Non-Neoplastic Thoracic Disorder" (sim=0.138), czyli szerszą kategorię,
+    którą wcześniejsze kryterium (sibling_density, patrz niżej) wybierało
+    błędnie tylko dlatego, że miała pod sobą więcej niezwiązanych chorób
+    płuc z naszego zbioru.
 
-    Jeśli `sibling_density` jest remisem (żadna gałąź nie ma pod sobą innych
-    naszych cech -- częsty przypadek dla cech bez "rodzeństwa" w zbiorze),
-    rozstrzyga DOTYCHCZASOWE kryterium: nearest_anchor = (liczba kroków do
-    najbliższej kotwicy CHV, -familiarity w tej kotwicy): 0 kroków, jeśli
-    własna etykieta trafia w CHV, inaczej 1 + minimum (po liczbie kroków)
-    spośród rodziców. Dlaczego najbliższa kotwica, nie najwyższa
-    gdziekolwiek: prawie każda gałąź i tak ostatecznie trafia w ten sam,
-    bardzo ogólny węzeł blisko korzenia (np. "Disease, Disorder or
-    Finding", familiarity≈1.0 -- to po prostu słowo "choroba"), więc branie
-    maksimum "gdziekolwiek" nie rozróżniało gałęzi wcale. Jeśli i to jest
-    remisem -- alfabetycznie po CURIE, jak dotychczas."""
-    if chv_scores is None:
-        chv_scores = load_chv_scores()
+    UWAGA: to kryterium NIE używa CHV (Consumer Health Vocabulary), mimo że
+    CHV jest używane gdzie indziej w tym module (specificity_along_chain_with_chv,
+    do samej WARTOŚCI specificity_score). To świadomy rozdział dwóch różnych
+    decyzji -- "który rodzic jest trafny" (tu, embeddingi) i "jak daleko się
+    wspinać, żeby było zrozumiałe" (tam, CHV). CHV jako słownik tylko dla
+    medycyny po angielsku źle się generalizował na wybór gałęzi (promował
+    kandydatów po popularności słowa/liczbie powiązanych cech w zbiorze, nie
+    po trafności znaczeniowej) -- stąd ta zmiana tylko tutaj, nie w całym module.
+
+    Jeśli podobieństwo embeddingowe jest remisem (rzadkie, głównie przy
+    nieoznakowanych węzłach), rozstrzyga `sibling_density` -- liczba INNYCH
+    cech z tego samego `leaf_curies` (czyli z naszego konkretnego zestawu
+    danych), których przodkowie przechodzą przez tego kandydata. Jeśli i to
+    jest remisem -- alfabetycznie po CURIE (domyślne zachowanie `min()` na
+    wstępnie sortowanej liście kandydatów, bez dodatkowego kodu)."""
     full_parent_map = load_parent_map()
 
     per_leaf_levels: dict[str, list[list[str]]] = {}
@@ -145,7 +154,7 @@ def ancestor_chains(
             leaves_reaching.setdefault(node, set()).add(leaf)
 
     # sibling_density[node] = ile INNYCH cech z naszego zbioru ma `node` gdzieś
-    # nad sobą -- główne kryterium wyboru gałęzi, patrz docstring. Liść, z
+    # nad sobą -- pierwszy tie-break wyboru gałęzi, patrz docstring. Liść, z
     # którego aktualnie się wspinamy, zawsze sam siebie dolicza do każdego ze
     # swoich kandydatów na rodzica (trywialnie), ale to stała przesunięcia
     # jednakowa dla wszystkich kandydatów na danym rozgałęzieniu, więc nie
@@ -153,43 +162,28 @@ def ancestor_chains(
     sibling_density: dict[str, int] = {node: len(leaves) for node, leaves in leaves_reaching.items()}
 
     label_of = load_labels(all_nodes)
+    embed_labels({label for label in label_of.values() if label})
 
-    # Dla każdego węzła: (liczba kroków do najbliższej kotwicy CHV w górę,
-    # -familiarity w tej kotwicy). Mniejszy klucz (leksykograficznie) = lepsza
-    # gałąź -- NAJBLIŻSZA kotwica wygrywa, nie najwyższa znaleziona
-    # gdziekolwiek. To jest kluczowe: prawie każda gałąź EFO/NCIT i tak
-    # ostatecznie trafia w ten sam, bardzo ogólny węzeł blisko korzenia
-    # (np. "Disease, Disorder or Finding", familiarity≈1.0 -- to po prostu
-    # słowo "choroba"), więc branie maksimum "gdziekolwiek" nie rozróżnia
-    # gałęzi w ogóle -- liczy się to, co jest NAJBLIŻEJ.
-    nearest_anchor: dict[str, tuple[int, float]] = {}
-    no_anchor = (10**9, 0.0)
-    for leaf, levels in per_leaf_levels.items():
-        for level in reversed(levels):
-            for node in level:
-                if node in nearest_anchor:
-                    continue
-                label = label_of.get(node)
-                fam = chv_familiarity(label, chv_scores) if label and not is_generic_node(node) else None
-                if fam is not None:
-                    nearest_anchor[node] = (0, -fam)
-                else:
-                    parents = full_parent_map.get(node, ())
-                    candidates = [nearest_anchor[p] for p in parents if p in nearest_anchor]
-                    best = min(candidates) if candidates else no_anchor
-                    nearest_anchor[node] = (best[0] + 1, best[1]) if candidates else no_anchor
+    def embedding_sim(leaf_label: str | None, candidate_label: str | None) -> float:
+        if not leaf_label or not candidate_label:
+            return -1.0  # brak etykiety -> najgorszy możliwy wynik, nie crash
+        return label_similarity(leaf_label, candidate_label)
 
     chains: dict[str, list[str]] = {}
     for leaf in per_leaf_levels:
         chain = [leaf]
         current = leaf
+        leaf_label = label_of.get(leaf)
         while True:
             parents = full_parent_map.get(current, ())
             if not parents:
                 break
             next_node = min(
                 sorted(parents),
-                key=lambda p: (-sibling_density.get(p, 0),) + nearest_anchor.get(p, no_anchor),
+                key=lambda p: (
+                    -embedding_sim(leaf_label, label_of.get(p)),
+                    -sibling_density.get(p, 0),
+                ),
             )
             # Węzeł z GENERIC_NODES (np. Group, Activity, owl:Thing) albo
             # bez żadnej etykiety w ogóle (BFO:*/IAO:0000030 -- pokazalibyśmy
@@ -246,7 +240,11 @@ def specificity_along_chain_with_chv(
     sygnału do uśrednienia.
     Wynikowa sekwencja nie musi być monotoniczna -- to świadome: realna
     znajomość słowa nie rośnie liniowo z głębokością w ontologii (patrz
-    plan, sekcja 5)."""
+    plan, sekcja 5).
+
+    UWAGA: ta funkcja NIE jest używana do wyboru gałęzi (to robi
+    ancestor_chains, embeddingami) -- tylko do policzenia samej WARTOŚCI
+    specificity_score na już wybranej ścieżce."""
     structural = specificity_along_chain(chain)
     chv_values: list[float | None] = []
     for curie in chain:
@@ -275,13 +273,14 @@ def specificity_along_chain_with_chv(
 
 def climb_to_specificity(leaf_curies: set[str], target_specificity: float) -> dict[str, str]:
     """Dla każdego liścia: CURIE osiągnięty po wspinaczce po jego
-    zdeterminowanym, sterowanym przez CHV łańcuchu (patrz ancestor_chains)
-    aż specificity_score (najpierw z CHV przez dopasowanie tekstowe
-    etykiety, w przeciwnym razie strukturalny) spadnie do/poniżej
+    zdeterminowanym łańcuchu (patrz ancestor_chains -- wybór gałęzi
+    embeddingami) aż specificity_score (najpierw z CHV przez dopasowanie
+    tekstowe etykiety, w przeciwnym razie strukturalny -- patrz
+    specificity_along_chain_with_chv) spadnie do/poniżej
     `target_specificity` (1.0 -> zostaje na liściu, 0.0 -> idzie do
     korzenia)."""
     chv_scores = load_chv_scores()
-    chains = ancestor_chains(leaf_curies, chv_scores)
+    chains = ancestor_chains(leaf_curies)
     label_of = load_labels({c for chain in chains.values() for c in chain})
 
     reached: dict[str, str] = {}
@@ -296,7 +295,7 @@ def climb_to_specificity(leaf_curies: set[str], target_specificity: float) -> di
 
 def load_parent_labels(curies: list[str]) -> dict[str, str]:
     """Dla każdego CURIE terminu ontologicznego: etykieta jego bezpośredniego
-    rodzica (is_a) wg tej samej, sterowanej przez CHV ścieżki co
+    rodzica (is_a) wg tej samej, sterowanej embeddingami ścieżki co
     ancestor_chains, używana jako klucz grupowania jeden poziom wyżej."""
     chains = ancestor_chains(set(curies))
     reached = {c: chain[1] for c, chain in chains.items() if len(chain) > 1}

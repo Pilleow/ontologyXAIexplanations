@@ -3,6 +3,13 @@
 pokrywają tylko niewielką część terminów EFO/NCIT (patrz plan dot.
 "eksperckości" terminu, podejście 2).
 
+Używane TYLKO do liczenia samej wartości specificity_score
+(ontology_mapping.specificity_along_chain_with_chv) -- NIE do wyboru gałęzi
+w poli-hierarchii (ontology_mapping.ancestor_chains), gdzie od 2026-12-02
+decyduje podobieństwo embeddingowe (term_embeddings.py), bo CHV jako
+słownik tylko dla medycyny po angielsku nie generalizował się na inne
+domeny/języki -- patrz uzasadnienie w ancestor_chains.
+
 Plik CHV (data/raw/CHV/CHV_concepts_terms_flatfile_20110204.tsv) jest bez
 nagłówka. Kolumna 2 (indeks 1) to wariant słowny (string); kolumna 9
 (indeks 8) to familiarity score (0=niezrozumiałe dla laika, 1=powszechnie
@@ -54,8 +61,8 @@ def chv_familiarity(label: str, chv_scores: dict[str, float]) -> float | None:
 
 
 def is_generic_node(curie: str) -> bool:
-    """Czy ten węzeł jest znaną, nie-medyczną kotwicą CHV (patrz
-    GENERIC_NODES) -- jego trafienie w CHV powinno być ignorowane."""
+    """Czy ten węzeł jest na liście zbyt ogólnych/organizacyjnych węzłów
+    (GENERIC_NODES) -- wspinaczka nie powinna przez niego przechodzić."""
     return curie in GENERIC_NODES
 
 
